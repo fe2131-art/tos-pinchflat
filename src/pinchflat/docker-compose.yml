@@ -1,0 +1,138 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Pinchflat: self-hosted YouTube media manager (yt-dlp),
+    # packaged unmodified from the official keglin/pinchflat
+    # Docker Hub image, version-pinned to v2025.6.6 for amd64
+    # and arm64 (verified from the Docker Hub tag API
+    # 2026-12-17; manifest digest
+    # sha256:4e975edf58f0861a5cbfe8fc6aac4851ff5a02dfc3f05ffeea4982e3084a5a4a,
+    # amd64
+    # sha256:bda3091e59af351e5e928930c680a6ebe2cde728949e36c11000b9827ee2ed51,
+    # arm64
+    # sha256:6f4601f56be88825a64adc1f4615711061e9010c758588108038ff8f43ac8956),
+    # not latest. AGPL-3.0 licensed (see upstream-LICENSE.txt)
+    # and the Pinchflat, YouTube and yt-dlp names are
+    # trademarks of their owners (see the .lang, disclosed in
+    # all 26 languages). One container, one published port:
+    # only the web UI (8945 inside the container, plain HTTP)
+    # is published, at <NAS>:19431. No external database is
+    # used: the default is embedded SQLite
+    # (/config/db/pinchflat.db, see below).
+    image: keglin/pinchflat:v2025.6.6
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder holds everything that must persist:
+    # the SQLite database (/config/db/pinchflat.db), settings,
+    # YouTube cookies, logs (/config/logs/pinchflat.log),
+    # metadata and extras. It is mounted at /config, the path
+    # the image already uses (DATABASE_PATH defaults to
+    # /config/db/pinchflat.db; see upstream config/runtime.exs).
+    # BACK UP the data folder and keep it private: anyone who
+    # can read it can read every setting, cookie and stored
+    # credential for the sources you manage. Deleting the app
+    # data folder deletes all settings, cookies and the
+    # database (downloaded media lives in the downloads folder
+    # below and is deleted separately). There is no password
+    # file to delete for a reset: there is no login by default
+    # (see below), so use the settings page in the web UI.
+    # The downloads folder holds every downloaded video and
+    # audio file, in the naming layout you configure in your
+    # media profiles. It is mounted at /downloads, the path
+    # the image already uses (MEDIA_PATH defaults to
+    # /downloads). It can grow very large: keep an eye on free
+    # space, and use the media retention settings in the app to
+    # delete old content automatically if you want. This folder
+    # lives under the TOS app data folder on purpose: no shared
+    # folder is used, so downloaded media is not exposed to
+    # other apps or to the network by any other route.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/config
+      - /Volume1/DockerAppData/__APP_ID__/downloads:/downloads
+    # Web UI only (8945 inside the container, plain HTTP) at
+    # <NAS>:19431. There is NO login by default: HTTP basic
+    # authentication is optional and applies only when BOTH
+    # BASIC_AUTH_USERNAME and BASIC_AUTH_PASSWORD are set (see
+    # below). As shipped, neither is set, so anyone on your LAN
+    # can open the UI, change settings and download media.
+    # Traffic is plain unencrypted HTTP, so use it only on a
+    # trusted LAN and never expose it to the internet (see the
+    # .lang, disclosed in all 26 languages). This is the only
+    # published port. RSS podcast feeds, media streams and
+    # feed images are served from this same port to the podcast
+    # apps you point at them.
+    ports:
+      - "19431:8945"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      # UMASK=022 is the upstream default (see the image ENV).
+      # It is written out explicitly so the file permission
+      # behaviour of downloaded media is visible and stable.
+      - UMASK=022
+      # NOTE: BASIC_AUTH_USERNAME and BASIC_AUTH_PASSWORD are
+      # deliberately NOT set here. Upstream applies HTTP basic
+      # authentication only when BOTH are set (see upstream
+      # lib/pinchflat_web/plugs.ex); setting only one of them
+      # leaves the UI open. No literal credential may ever be
+      # written here: there is no default username or password,
+      # and none is generated. As shipped, the UI has no login,
+      # so keep this package on a trusted LAN only (see the
+      # .lang and the submission Remarks). Do NOT add a fixed
+      # example credential here.
+      # NOTE: SECRET_KEY_BASE is deliberately NOT set here.
+      # Upstream uses a public default signing key when
+      # RUN_CONTEXT=selfhosted (see config/runtime.exs) and
+      # accepts that for private-network use. Writing a literal
+      # key here would be a literal secret in this file, so the
+      # upstream default stands; this is one more reason never
+      # to expose this package to the internet.
+      # NOTE: EXPOSE_FEED_ENDPOINTS is deliberately NOT set
+      # here (upstream default false). Setting it to any value
+      # would let RSS feed endpoints skip authentication
+      # entirely. LOG_LEVEL is not set either (upstream default
+      # debug, which upstream strongly recommends).
+      # NOTE: TZ_DATA_DIR is deliberately NOT set here. The
+      # image already sets TZ_DATA_DIR=/etc/elixir_tzdata_data.
+    # user: "1000:1000" is DELIBERATE (V1 remediation). The
+    # image ships no USER directive (it would run as root by
+    # default), and the upstream README says not to run the
+    # container as root. The entrypoint only writes .keep probe
+    # files into /config, /downloads and a few image-internal
+    # paths (see upstream release.ex check_file_permissions)
+    # and performs no chown/su/gosu, so uid 1000 works as long
+    # as the mounted folders are writable by uid 1000. No
+    # privileged mode, host networking or device access is
+    # needed. This non-root user is disclosed in the .lang in
+    # all 26 languages and in the submission Remarks.
+    user: "1000:1000"
+    # NO custom entrypoint (deliberate). The image default CMD
+    # (/app/bin/docker_start: permission check, umask, migrate,
+    # then start) is used unchanged, and no generated password
+    # file or literal credential exists anywhere in this file.
+    # Healthcheck (deliberate, real probe, not --version).
+    # The image ships its own HEALTHCHECK with this exact
+    # command (see upstream docker/selfhosted.Dockerfile), and
+    # the /healthcheck endpoint needs no authentication and no
+    # CSRF token (see upstream router.ex: "No auth or CSRF
+    # protection for the health check endpoint") and answers
+    # HTTP 200 with {"status": "ok"} (see upstream
+    # health_controller.ex). curl is installed in the image by
+    # the Dockerfile. The compose healthcheck below repeats
+    # the image's own probe so the result does not depend on
+    # image metadata; no healthcheck_exemption is needed. If
+    # the boot check finds no curl in the v2025.6.6 image,
+    # drop this block and use the healthcheck_exemption in
+    # the AppSpec instead.
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8945/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19431
+    protocol: http
